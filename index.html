@@ -1341,115 +1341,139 @@ async function exportScheduleToXLSX() {
   const staff        = document.getElementById('staffList').value.split('\n').map(s => s.trim()).filter(s => s);
   const noExtraStaff = document.getElementById('noExtraList').value.split(/[,|\n]/).map(s => s.trim()).filter(s => s);
 
-  // 重建 stats（含歷史累計）
+  // ── 統計分析：以公式連動班表工作表，手動改班表後數字自動更新 ──
+  const schedSheetName = ws.name;                       // 例：115年12月
+  const SH      = `'${schedSheetName}'!`;
+  const firstRow = 4;                                   // 班表資料起始列
+  const lastRow  = 3 + rows.length;                     // 班表資料結束列
+  const rngA = `${SH}$A$${firstRow}:$A$${lastRow}`;     // 月
+  const rngB = `${SH}$B$${firstRow}:$B$${lastRow}`;     // 日
+  const rngC = `${SH}$C$${firstRow}:$C$${lastRow}`;     // 星期
+  const rngD = `${SH}$D$${firstRow}:$D$${lastRow}`;     // 值日生
+  const [startY, startM] = startStr.split('-').map(Number);
+  const dowChar = { 1:'一', 2:'二', 3:'三', 4:'四', 5:'五' };
+
+  // 歷史基準（匯入時的累計，不隨班表變動）＋ 依目前班表算出的快取值
   const statsMap = {};
   staff.forEach(name => {
-    statsMap[name] = {
-      importedCount:   0,
-      totalCount:      0,
-      daysOfWeekCount: {1:0, 2:0, 3:0, 4:0, 5:0},
-      lastDate:        null,
-      isNoExtra:       noExtraStaff.includes(name)
-    };
-    if (importedHistory[name]) {
-      const h = importedHistory[name];
-      statsMap[name].importedCount   = h.totalCount;
-      statsMap[name].totalCount      = h.totalCount;
-      statsMap[name].daysOfWeekCount = { 1:h.daysOfWeekCount[1]||0, 2:h.daysOfWeekCount[2]||0, 3:h.daysOfWeekCount[3]||0, 4:h.daysOfWeekCount[4]||0, 5:h.daysOfWeekCount[5]||0 };
-      statsMap[name].lastDate        = h.lastDate || null;
+    const h = importedHistory[name] || { totalCount: 0, daysOfWeekCount: {}, lastDate: null };
+    const histDow = [1,2,3,4,5].map(d => h.daysOfWeekCount[d] || 0);
+    const mine = rows.filter(r => r.duty === name);
+    const newDow = [1,2,3,4,5].map(d => mine.filter(r => r.week === dowChar[d]).length);
+    const newMD  = mine.reduce((mx, r) => Math.max(mx, r.month * 100 + r.day), 0);
+    const histLast = h.lastDate || '';
+    let lastDate = histLast;
+    if (newMD > 0) {
+      const mm = Math.floor(newMD / 100), dd = newMD % 100;
+      const yy = startY + (mm < startM ? 1 : 0);
+      const newStr = `${yy}-${String(mm).padStart(2,'0')}-${String(dd).padStart(2,'0')}`;
+      lastDate = (histLast && histLast > newStr) ? histLast : newStr;
     }
-  });
-  lastSchedule.forEach(row => {
-    if (!statsMap[row.person]) return;
-    const s   = statsMap[row.person];
-    const dow = new Date(row.date).getDay();
-    s.totalCount++;
-    if (dow >= 1 && dow <= 5) s.daysOfWeekCount[dow]++;
-    if (!s.lastDate || row.date > s.lastDate) s.lastDate = row.date;
+    statsMap[name] = {
+      isNoExtra: noExtraStaff.includes(name),
+      histTotal: h.totalCount || 0,
+      histDow, histLast,
+      newCount: mine.length,
+      newDow, newMD, lastDate
+    };
   });
 
   const wsStats = wb.addWorksheet('統計分析');
   wsStats.columns = [
-    { key: 'A', width: 14 },
-    { key: 'B', width: 12 },
-    { key: 'C', width: 12 },
-    { key: 'D', width: 12 },
-    { key: 'E', width: 12 },
-    { key: 'F', width: 8 },
-    { key: 'G', width: 8 },
-    { key: 'H', width: 8 },
-    { key: 'I', width: 8 },
-    { key: 'J', width: 8 },
-    { key: 'K', width: 16 },
+    { key: 'A', width: 14 }, { key: 'B', width: 12 }, { key: 'C', width: 12 }, { key: 'D', width: 12 },
+    { key: 'E', width: 12 }, { key: 'F', width: 8 },  { key: 'G', width: 8 },  { key: 'H', width: 8 },
+    { key: 'I', width: 8 },  { key: 'J', width: 8 },  { key: 'K', width: 16 },
+    { key: 'L', width: 10 }, { key: 'M', width: 10 }, { key: 'N', width: 10 }, { key: 'O', width: 10 },
+    { key: 'P', width: 10 }, { key: 'Q', width: 16 }, { key: 'R', width: 14 },
   ];
-
+  const NCOL = 18;
   const hasHistory = Object.keys(importedHistory).length > 0;
 
   // 標題列
-  wsStats.addRow(['', '', '', '', '', '', '', '', '', '', '']);
+  wsStats.addRow(new Array(NCOL).fill(''));
   wsStats.mergeCells('A1:K1');
   const statsTitleCell = wsStats.getCell('A1');
   statsTitleCell.value     = `統計分析與公平度檢核（含歷史累計）— ${rocYear}年${monthNum}月`;
-  statsTitleCell.font      = { bold: true, size: 14, name: FONT_NAME };
   statsTitleCell.alignment = { horizontal: 'center', vertical: 'middle' };
   statsTitleCell.fill      = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF6C5CE7' } };
   statsTitleCell.font      = { bold: true, size: 14, name: FONT_NAME, color: { argb: 'FFFFFFFF' } };
   wsStats.getRow(1).height = 28;
 
   // 說明列
-  wsStats.addRow(['', '', '', '', '', '', '', '', '', '', '']);
+  wsStats.addRow(new Array(NCOL).fill(''));
   wsStats.mergeCells('A2:K2');
   const statsNoteCell = wsStats.getCell('A2');
-  statsNoteCell.value     = hasHistory
+  statsNoteCell.value = (hasHistory
     ? '此工作表記錄含歷史延續的完整累計資料，下次匯入時系統將自動優先從此工作表還原歷史次數。'
-    : '此次為首次排班（無歷史資料），累計次數即為本期新增次數。';
+    : '此次為首次排班（無歷史資料），累計次數即為本期新增次數。')
+    + `「本期新增、累計總次數、週一～週五、最後排班日」為公式，直接連動「${schedSheetName}」工作表的值日生欄，手動改班表後會自動更新（請勿覆蓋成固定數字）。灰色的「歷史」欄為匯入時的基準值，不隨班表變動。`;
   statsNoteCell.font      = { italic: true, size: 11, name: FONT_NAME, color: { argb: 'FF555555' } };
-  statsNoteCell.alignment = { horizontal: 'left', vertical: 'middle' };
+  statsNoteCell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
   statsNoteCell.fill      = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F0FF' } };
-  wsStats.getRow(2).height = 18;
+  wsStats.getRow(2).height = 64;
 
-  // 欄位表頭
-  const statsHeaders = hasHistory
-    ? ['人員', '限制狀態', '歷史次數', '本期新增', '累計總次數', '週一', '週二', '週三', '週四', '週五', '最後排班日']
-    : ['人員', '限制狀態', '本期次數', '累計總次數', '週一', '週二', '週三', '週四', '週五', '最後排班日', ''];
-  wsStats.addRow(statsHeaders);
+  // 欄位表頭（前 11 欄維持原匯入相容格式；L～R 為歷史基準與輔助欄）
+  wsStats.addRow(['人員', '限制狀態', '歷史次數', '本期新增', '累計總次數', '週一', '週二', '週三', '週四', '週五', '最後排班日',
+                  '歷史週一', '歷史週二', '歷史週三', '歷史週四', '歷史週五', '歷史最後排班日', '本期最後(月日碼)']);
   wsStats.getRow(3).eachCell({ includeEmpty: true }, (cell, col) => {
-    cell.font      = { bold: true, size: 12, name: FONT_NAME, color: { argb: 'FF2D3748' } };
-    cell.alignment = { horizontal: 'center', vertical: 'middle' };
-    cell.fill      = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9D9D9' } };
+    cell.font      = { bold: true, size: col > 11 ? 10 : 12, name: FONT_NAME, color: { argb: col > 11 ? 'FF777777' : 'FF2D3748' } };
+    cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+    cell.fill      = { type: 'pattern', pattern: 'solid', fgColor: { argb: col > 11 ? 'FFEFEFEF' : 'FFD9D9D9' } };
     cell.border    = thinBorder;
   });
-  wsStats.getRow(3).height = 18;
+  wsStats.getRow(3).height = 32;
 
   // 資料列
-  staff.forEach(name => {
-    const s        = statsMap[name];
-    const newCount = s.totalCount - s.importedCount;
-    const tag      = s.isNoExtra ? '不可多排' : '一般';
-    let rowData;
-    if (hasHistory) {
-      rowData = [name, tag, s.importedCount, newCount, s.totalCount,
-        s.daysOfWeekCount[1], s.daysOfWeekCount[2], s.daysOfWeekCount[3], s.daysOfWeekCount[4], s.daysOfWeekCount[5],
-        s.lastDate || '—'];
-    } else {
-      rowData = [name, tag, s.totalCount, s.totalCount,
-        s.daysOfWeekCount[1], s.daysOfWeekCount[2], s.daysOfWeekCount[3], s.daysOfWeekCount[4], s.daysOfWeekCount[5],
-        s.lastDate || '—', ''];
-    }
+  staff.forEach((name, i) => {
+    const s = statsMap[name];
+    const r = 4 + i;
+    const tag = s.isNoExtra ? '不可多排' : '一般';
+    const dowCols = ['F','G','H','I','J'];
+    const histCols = ['L','M','N','O','P'];
+    const newTextF =
+      `(${startY}+IF(INT($R${r}/100)<${startM},1,0))&"-"&TEXT(INT($R${r}/100),"00")&"-"&TEXT(MOD($R${r},100),"00")`;
+
+    const rowData = [
+      name, tag,
+      s.histTotal,
+      { formula: `COUNTIF(${rngD},$A${r})`, result: s.newCount },
+      { formula: `$C${r}+$D${r}`, result: s.histTotal + s.newCount },
+      ...[1,2,3,4,5].map((d, k) => ({
+        formula: `${histCols[k]}${r}+COUNTIFS(${rngD},$A${r},${rngC},"${dowChar[d]}")`,
+        result: s.histDow[k] + s.newDow[k]
+      })),
+      { formula: `IF($R${r}=0,IF($Q${r}="","—",$Q${r}),IF(AND($Q${r}<>"",$Q${r}>${newTextF}),$Q${r},${newTextF}))`,
+        result: s.lastDate || '—' },
+      ...s.histDow,
+      s.histLast || null,
+      { formula: `SUMPRODUCT(MAX((${rngD}=$A${r})*(${rngA}*100+${rngB})))`, result: s.newMD }
+    ];
     const dataRow = wsStats.addRow(rowData);
     dataRow.eachCell({ includeEmpty: true }, (cell, colIdx) => {
-      cell.font      = { size: 12, name: FONT_NAME };
+      cell.font      = { size: colIdx > 11 ? 10 : 12, name: FONT_NAME, color: colIdx > 11 ? { argb: 'FF777777' } : undefined };
       cell.alignment = { horizontal: 'center', vertical: 'middle' };
       cell.border    = thinBorder;
-      // 人員名稱欄加粗
       if (colIdx === 1) cell.font = { bold: true, size: 12, name: FONT_NAME };
-      // 不可多排標示紅色
       if (colIdx === 2 && tag === '不可多排') cell.font = { bold: true, size: 12, name: FONT_NAME, color: { argb: 'FFD9534F' } };
-      // 累計總次數欄加粗
-      const totalCol = hasHistory ? 5 : 4;
-      if (colIdx === totalCol) cell.font = { bold: true, size: 12, name: FONT_NAME };
+      if (colIdx === 5) cell.font = { bold: true, size: 12, name: FONT_NAME };
     });
   });
+
+  // ── 班表「值日生」欄加下拉選單（來源＝統計分析人員名單；允許輸入其他文字，僅警告），減少打錯字造成統計漏算 ──
+  if (staff.length > 0) {
+    const staffRange = `'統計分析'!$A$4:$A$${3 + staff.length}`;
+    rows.forEach((r, i) => {
+      if (r.isOff) return;
+      ws.getCell(`D${firstRow + i}`).dataValidation = {
+        type: 'list', allowBlank: true, formulae: [staffRange],
+        showErrorMessage: true, errorStyle: 'warning',
+        errorTitle: '名單外的名稱', error: '此名稱不在人員名單內，統計分析將不會計入。仍要使用嗎？'
+      };
+    });
+  }
+
+  // 開啟時強制重新計算，確保數字與班表一致
+  wb.calcProperties = { fullCalcOnLoad: true };
 
   // ── 下載 ──
   const buf = await wb.xlsx.writeBuffer();
