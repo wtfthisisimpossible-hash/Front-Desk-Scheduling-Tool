@@ -250,6 +250,14 @@
       border: 1.5px solid #9AE6B4;
     }
     button.btn-success:hover { background: #C6F6D5; }
+    a.btn-link {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 8px 15px; border-radius: 9px;
+      font-size: 13px; font-weight: 600; line-height: 1;
+      background: #F3F0FF; color: #6C5CE7; border: 1.5px solid #DDD6FE;
+      text-decoration: none; white-space: nowrap; transition: all 0.18s;
+    }
+    a.btn-link:hover { background: #EDE9FF; border-color: #C4B5FD; }
     button.btn-warning {
       background: #6C5CE7; color: #fff;
       box-shadow: 0 3px 10px rgba(108,92,231,0.28);
@@ -478,6 +486,7 @@
       <div class="btn-row">
         <input type="file" id="csvImporter" accept=".csv" onchange="importHolidaysFromCSV(event)" style="display:none;">
         <button class="btn-success" onclick="document.getElementById('csvImporter').click()">📅 匯入政府辦公日曆表 CSV</button>
+        <a class="btn-link" href="https://data.gov.tw/dataset/123662" target="_blank" rel="noopener noreferrer">🔗 政府辦公日曆</a>
       </div>
       <input type="text" id="holidays" placeholder="匯入 CSV 後自動填入，或手動輸入以逗號分隔">
       <div id="csvStatus" class="status-msg"></div>
