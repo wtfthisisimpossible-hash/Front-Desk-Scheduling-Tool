@@ -760,6 +760,25 @@ function clearStaffStorage() {
 }
 
 // ── 匯入過往班表明細 XLSX ──
+// 1911 以上視為西元；2～3 位數視為民國年（+1911）
+function toWesternYear(n) {
+  if (n >= 1911 && n <= 2200) return n;
+  if (n >= 90 && n <= 290) return n + 1911;
+  return null;
+}
+
+// 從標題或工作表名稱讀年月，例：2026/12、115/12、115年12月、11512
+function detectYearMonth(texts) {
+  for (const t of texts) {
+    const str = String(t || '').trim();
+    const m = str.match(/(?<!\d)(\d{3,4})\s*[\/\-.年_]\s*(\d{1,2})(?!\d)/) || str.match(/^(\d{3}|\d{4})(0[1-9]|1[0-2])$/);
+    if (!m) continue;
+    const year = toWesternYear(+m[1]), month = +m[2];
+    if (year && month >= 1 && month <= 12) return { year, month };
+  }
+  return null;
+}
+
 function importDetailHistory(event) {
   const file = event.target.files[0];
   if (!file) return;
@@ -767,6 +786,7 @@ function importDetailHistory(event) {
   reader.onload = function(e) {
     let data;
     let statsSheetData = null;
+    let detected = null;
     try {
       const wb = XLSX.read(e.target.result, { type: 'array' });
 
@@ -780,6 +800,7 @@ function importDetailHistory(event) {
       const ws = wb.Sheets[wb.SheetNames[0]];
       // 檢查第1列是否為標題列（含「值班表」），若是則從第3列起讀取
       const firstCell = ws['A1'] ? String(ws['A1'].v || '') : '';
+      detected = detectYearMonth([firstCell, wb.SheetNames[0], file.name]);
       const hasTitle  = firstCell.includes('值班表') || firstCell.includes('排班');
       data = XLSX.utils.sheet_to_json(ws, { defval: '', range: hasTitle ? 2 : 0 });
     } catch(err) {
@@ -858,15 +879,28 @@ function importDetailHistory(event) {
       return;
     }
 
-    const startStr = document.getElementById('startDate').value;
-    const year     = startStr ? startStr.substring(0, 4) : String(new Date().getFullYear());
+    // 沒有「日期」欄時，年份取自檔案；讀不到就請使用者輸入，不再沿用排班起始日
+    if (!dateKey && !detected) {
+      const input = prompt('檔案中讀不到年份，請輸入這份班表第一個月份的年份（西元或民國皆可，例：2026 或 115）');
+      const y = toWesternYear(parseInt(input, 10));
+      if (!y) { alert('未輸入有效年份，已取消匯入。'); event.target.value = ''; return; }
+      detected = { year: y, month: null };
+    }
+    let year = detected ? detected.year : null;
+    let prevMonth = null;
 
     const temp = {};
     data.forEach(row => {
       let dateStr = '';
       if (dateKey) {
-        dateStr = String(row[dateKey]).trim();
+        const dm = String(row[dateKey]).trim().match(/^(\d{3,4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})$/);
+        if (!dm || !toWesternYear(+dm[1])) return;
+        dateStr = toWesternYear(+dm[1]) + '-' + dm[2].padStart(2, '0') + '-' + dm[3].padStart(2, '0');
       } else {
+        const monthNo = parseInt(row[monthKey], 10);
+        if (!monthNo) return;
+        if (prevMonth === 12 && monthNo === 1) year++;   // 跨年
+        prevMonth = monthNo;
         const m = String(row[monthKey]).padStart(2, '0');
         const d = String(row[dayKey]).padStart(2, '0');
         dateStr = year + '-' + m + '-' + d;
@@ -1102,6 +1136,7 @@ function computeStats() {
 function renderResult() {
   if (!lastContext) return;
   const { staff, startDateStr, endDateStr, holidayList, hasImportedHistory, unavailSets } = lastContext;
+  const prevEra = (document.getElementById('exportEraSelect') || {}).value;
   const prevSel = document.getElementById('exportTitleSelect');
   const prevTitle = prevSel ? prevSel.value : null;
 
@@ -1124,6 +1159,10 @@ function renderResult() {
 
   html += `<div class="export-bar" style="display:flex;align-items:center;gap:8px;">
     <button class="btn-warning" onclick="exportScheduleToXLSX()">📥 匯出值班表 XLSX</button>
+    <select id="exportEraSelect" style="padding:7px 10px;border-radius:9px;border:1.5px solid #DDD6FE;background:#FAFAFE;font-size:13px;color:#2D3748;cursor:pointer;outline:none;">
+      <option value="roc">民國年</option>
+      <option value="ad">西元年</option>
+    </select>
     <select id="exportTitleSelect" style="padding:7px 10px;border-radius:9px;border:1.5px solid #DDD6FE;background:#FAFAFE;font-size:13px;color:#2D3748;cursor:pointer;outline:none;">
       <option value="業務下午值班表">業務下午值班表</option>
       <option value="幕僚中午值班表">幕僚中午值班表</option>
@@ -1172,6 +1211,7 @@ function renderResult() {
   }
   html += '</table></div>';
   document.getElementById('result').innerHTML = html;
+  if (prevEra) { const era = document.getElementById('exportEraSelect'); if (era) era.value = prevEra; }
   if (prevTitle) { const sel = document.getElementById('exportTitleSelect'); if (sel) sel.value = prevTitle; }
 }
 
@@ -1244,7 +1284,8 @@ async function exportScheduleToXLSX() {
 
   // ── 計算民國年與月份 ──
   const startDate = new Date(startStr);
-  const rocYear   = startDate.getFullYear() - 1911;
+  const era       = (document.getElementById('exportEraSelect') || {}).value || 'roc';
+  const yearLabel = era === 'ad' ? startDate.getFullYear() : startDate.getFullYear() - 1911;
   const monthNum  = startDate.getMonth() + 1;
 
   // ── 產生完整日期範圍 ──
@@ -1277,7 +1318,7 @@ async function exportScheduleToXLSX() {
 
   // ── ExcelJS 建立活頁簿 ──
   const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet(`${rocYear}年${monthNum}月`);
+  const ws = wb.addWorksheet(`${yearLabel}年${monthNum}月`);
 
   const exportTitle = (document.getElementById('exportTitleSelect') || {}).value || '業務下午值班表';
   const FONT_NAME   = '微軟正黑體';
@@ -1295,7 +1336,7 @@ async function exportScheduleToXLSX() {
   ws.mergeCells('A1:D1');
   const titleCell = ws.getCell('A1');
   const keyword     = exportTitle.startsWith('業務') ? '業務' : '幕僚';
-  const titleParts  = `${rocYear}/${monthNum}${exportTitle}`.split(keyword);
+  const titleParts  = `${yearLabel}/${monthNum}${exportTitle}`.split(keyword);
   titleCell.value = {
     richText: [
       { text: titleParts[0], font: { bold: true, size: 20, name: FONT_NAME } },
@@ -1402,7 +1443,7 @@ async function exportScheduleToXLSX() {
   wsStats.addRow(new Array(NCOL).fill(''));
   wsStats.mergeCells('A1:K1');
   const statsTitleCell = wsStats.getCell('A1');
-  statsTitleCell.value     = `統計分析與公平度檢核（含歷史累計）— ${rocYear}年${monthNum}月`;
+  statsTitleCell.value     = `統計分析與公平度檢核（含歷史累計）— ${yearLabel}年${monthNum}月`;
   statsTitleCell.alignment = { horizontal: 'center', vertical: 'middle' };
   statsTitleCell.fill      = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF6C5CE7' } };
   statsTitleCell.font      = { bold: true, size: 14, name: FONT_NAME, color: { argb: 'FFFFFFFF' } };
@@ -1490,7 +1531,7 @@ async function exportScheduleToXLSX() {
   const url  = URL.createObjectURL(blob);
   const a    = document.createElement('a');
   a.href = url;
-  a.download = `${rocYear}_${monthNum}月${exportTitle}.xlsx`;
+  a.download = `${yearLabel}_${monthNum}月${exportTitle}.xlsx`;
   document.body.appendChild(a); a.click();
   document.body.removeChild(a); URL.revokeObjectURL(url);
 }
