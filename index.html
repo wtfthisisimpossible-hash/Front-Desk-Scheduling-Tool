@@ -760,6 +760,9 @@ function clearStaffStorage() {
 }
 
 // ── 匯入過往班表明細 XLSX ──
+// 假日／停班字樣：值日生欄出現這些文字時不當成人名（沒匯入假日 CSV 也適用）
+const HOLIDAY_LABEL_RE = /紀念日|紀念節|除夕|小年夜|春節|元旦|清明節|掃墓節|端午節|中秋節|兒童節|勞動節|教師節|國慶|雙十節|光復節|行憲|補假|放假|休假|連假|停班|停止上班/;
+
 // 1911 以上視為西元；2～3 位數視為民國年（+1911）
 function toWesternYear(n) {
   if (n >= 1911 && n <= 2200) return n;
@@ -917,7 +920,7 @@ function importDetailHistory(event) {
       // 跳過週末與假日列（值日生欄填的是節日名稱，不是人名）
       const isWeekend  = (dow === 0 || dow === 6);
       const isHoliday  = rawHolidayDates.includes(dateStr);
-      if (isWeekend || isHoliday) return;
+      if (isWeekend || isHoliday || HOLIDAY_LABEL_RE.test(person)) return;
 
       if (!temp[person]) {
         temp[person] = { daysOfWeekCount: {1:0,2:0,3:0,4:0,5:0}, lastDate: null, lastDayOfWeek: null, totalCount: 0 };
